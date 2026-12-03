@@ -75,7 +75,7 @@ async function main(manual) {
   const s = loadState();
   const now = Date.now();
   if (manual === "reset") {
-    delete s.block; delete s.nextAuthAt; delete s.failures; delete s.lastNotice;
+    delete s.block; delete s.nextAuthAt; delete s.lastNotice;
   }
   if (!manual && now - (s.lastCheck || 0) < 45000) return;
   s.lastCheck = now;
@@ -83,18 +83,16 @@ async function main(manual) {
   const result = probeResult(await request(PROBE));
   if (!sameLink()) return;
   if (result === "online") {
-    s.failures = 0;
     if (!s.block) { delete s.lastNotice; delete s.noticeAt; }
     save(s);
     return;
   }
-  if (result !== "captive") {
-    s.failures = (s.failures || 0) + 1;
-    if (manual || s.failures >= 2) report(s, "unknown", "校园网无响应", "未确认是退登，没有发送账号密码。");
-    save(s);
-    return;
-  }
-  s.failures = 0;
+  if (result !== "captive") return;
+
+  // 即便有重定向，弱信号下学校登录页也可能打不开。只用同一 Wi-Fi
+  // 确认固定的登录页，不跟随重定向、不带凭据。打不开就静默。
+  const page = await request(PORTAL_PAGE);
+  if (!sameLink() || page?.status !== 200 || !page.body.trim()) return;
   if (!LOCAL.autoLogin || !LOCAL.account || !LOCAL.password) {
     report(s, "captive", "校园网需要认证", "点通知打开学校登录页。");
     save(s);

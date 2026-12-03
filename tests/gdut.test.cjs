@@ -7,6 +7,7 @@ const source = fs.readFileSync(require("node:path").join(__dirname, "../gdut.js"
 const captive = [null, {status: 302, headers: {location: "http://10.0.3.2:801/eportal/"}}, ""];
 const online = [null, {status: 200}, "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"];
 const body = value => [null, {status: 200}, value];
+const portalPage = body("<html><title>校园网认证</title></html>");
 const ready = body('dr1003({"code":1,"result":"ok"})');
 const wifi = () => ({wifi: {ssid: "GDUT"}, v4: {primaryInterface: "en0", primaryAddress: "10.2.3.4"}});
 
@@ -42,8 +43,10 @@ test("off-campus or not actually on Wi-Fi: no requests", async () => {
   assert.equal((await run([], {network: {wifi:{ssid:"gdut"},v4:{primaryInterface:"pdp_ip0"}}})).calls.length, 0);
 });
 test("default mode: confirmed captive portal gives notification but no login", async () => {
-  const r = await run([captive]);
-  assert.equal(r.calls.length, 1);
+  const r = await run([captive, portalPage]);
+  assert.equal(r.calls.length, 2);
+  assert.equal(r.calls[1].url, "http://10.0.3.2");
+  assert.ok(r.calls.every(c => c.policy === "GDUT-WiFi" && !c["auto-redirect"] && !c["auto-cookie"]));
   assert.match(r.notices[0][1], /需要认证/);
 });
 test("healthy path and unknown failures never send credentials", async () => {
@@ -53,24 +56,47 @@ test("healthy path and unknown failures never send credentials", async () => {
     assert.equal(r.notices.length, 0);
   }
 });
-test("billing confirmation blocks login and does not confirm the charge", async () => {
-  const r = await run([captive, body('{"code":"1","result":"fail"}')], {auto:true});
+test("probe timeout stays silent even on manual or repeated checks", async () => {
+  for (const opts of [{manual: "check"}, {state: {failures: 2}}]) {
+    const r = await run([["timeout"]], opts);
+    assert.equal(r.calls.length, 1);
+    assert.equal(r.notices.length, 0);
+  }
+});
+test("known redirect is silent when the fixed portal page cannot be opened", async () => {
+  for (const opt of [{manual: "check"}, {auto: true}]) {
+    for (const response of [["timeout"], [null, {status: 503}, "Unavailable"],
+      [null, {status: 302, headers: {location: "http://other.test/"}}, ""], body("  ")]) {
+      const r = await run([captive, response], opt);
+      assert.equal(r.calls.length, 2);
+      assert.equal(r.calls[1].url, "http://10.0.3.2");
+      assert.equal(r.notices.length, 0);
+    }
+  }
+});
+test("losing Wi-Fi during portal confirmation stays silent", async () => {
+  const r = await run([captive, net => {net.v4.primaryAddress = "10.2.3.5"; return portalPage;}], {auto: true});
   assert.equal(r.calls.length, 2);
-  assert.match(r.calls[1].url, /[?&]r=0&/);
+  assert.equal(r.notices.length, 0);
+});
+test("billing confirmation blocks login and does not confirm the charge", async () => {
+  const r = await run([captive, portalPage, body('{"code":"1","result":"fail"}')], {auto:true});
+  assert.equal(r.calls.length, 3);
+  assert.match(r.calls[2].url, /[?&]r=0&/);
   assert.equal(r.state.block, "billing");
   assert.match(r.notices[0][1], /确认计费/);
 });
 test("invalid billing result or unexpected JSONP callback sends no password", async () => {
   for (const response of [body('{"code":0}'), body('evil({"code":1,"result":"ok"})')]) {
-    const r = await run([captive, response], {auto:true});
-    assert.equal(r.calls.length, 2);
+    const r = await run([captive, portalPage, response], {auto:true});
+    assert.equal(r.calls.length, 3);
   }
 });
 test("success and already online both require independent exit probe", async () => {
   for (const payload of ['{"result":1}', 'dr1004({"result":"0","ret_code":"2"})']) {
-    const r = await run([captive, ready, body(payload), online], {auto:true});
-    assert.equal(r.calls.length, 4);
-    const login = new URL(r.calls[2].url);
+    const r = await run([captive, portalPage, ready, body(payload), online], {auto:true});
+    assert.equal(r.calls.length, 5);
+    const login = new URL(r.calls[3].url);
     assert.equal(login.origin, "http://10.0.3.2:801");
     assert.equal(login.searchParams.get("user_password"), "mock & pass?");
     assert.equal(login.searchParams.get("wlan_user_ip"), "10.2.3.4");
@@ -81,20 +107,20 @@ test("success and already online both require independent exit probe", async () 
   }
 });
 test("accepted login without verified connectivity is not a recovery", async () => {
-  const r = await run([captive, ready, body('{"result":1}'), ["timeout"]], {auto:true});
+  const r = await run([captive, portalPage, ready, body('{"result":1}'), ["timeout"]], {auto:true});
   assert.match(r.notices[0][1], /出口仍未验证/);
 });
 test("bad password blocks new auth requests", async () => {
-  const r = await run([captive, ready, body('{"result":0,"ret_code":1}')], {auto:true});
+  const r = await run([captive, portalPage, ready, body('{"result":0,"ret_code":1}')], {auto:true});
   assert.equal(r.state.block, "password");
-  assert.equal((await run([captive], {auto:true, manual:"check", state:r.state})).calls.length, 1);
+  assert.equal((await run([captive, portalPage], {auto:true, manual:"check", state:r.state})).calls.length, 2);
 });
 test("does not send credentials after moving off the connected Wi-Fi", async () => {
-  const r = await run([captive, net => {net.wifi.ssid = "home"; return ready;}], {auto:true});
-  assert.equal(r.calls.length, 2);
+  const r = await run([captive, portalPage, net => {net.wifi.ssid = "home"; return ready;}], {auto:true});
+  assert.equal(r.calls.length, 3);
 });
 test("cooldown, duplicate event and storage failure do not trigger login", async () => {
-  assert.equal((await run([captive], {auto:true, state:{nextAuthAt: Date.now()+600000}})).calls.length, 1);
+  assert.equal((await run([captive, portalPage], {auto:true, state:{nextAuthAt: Date.now()+600000}})).calls.length, 2);
   assert.equal((await run([], {auto:true, state:{lastCheck: Date.now()}})).calls.length, 0);
   assert.equal((await run([], {auto:true, storeFails:true})).calls.length, 0);
 });
