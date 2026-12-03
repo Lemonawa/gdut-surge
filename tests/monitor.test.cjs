@@ -19,7 +19,7 @@ async function run(opt = {}) {
   let completed = 0;
   await vm.runInNewContext(script, {
     $network: network,
-    $argument: opt.manual === false ? undefined : "check",
+    $argument: opt.argument ?? (opt.manual === false ? undefined : "check"),
     $persistentStore: {
       read: () => JSON.stringify(state),
       write: (raw) => {
@@ -32,7 +32,8 @@ async function run(opt = {}) {
     $httpClient: { get: (request, cb) => {
       requests.push(request);
       if (opt.change) opt.change(network);
-      cb(opt.error || null, { status: opt.status || 200 }, opt.body);
+      const body = opt.replies ? opt.replies[requests.length - 1] : opt.body;
+      cb(opt.error || null, { status: opt.status || 200 }, body);
     }},
     $notification: { post: (...args) => notices.push(args) },
     $done: () => completed++,
@@ -43,7 +44,8 @@ async function run(opt = {}) {
 
 test("remote manifest has no custom policy and only calls the monitor", () => {
   assert.doesNotMatch(moduleText, /\[Proxy\]|GDUT-WiFi/);
-  assert.equal((moduleText.match(/script-path=https:\/\/[^,\s]+\/gdut-monitor\.js/g) || []).length, 3);
+  assert.match(moduleText, /#!arguments=auto_login:false,account:-,password:-/);
+  assert.equal((moduleText.match(/script-path=https:\/\/[^,\s]+\/gdut-monitor\.js/g) || []).length, 4);
 });
 
 test("explicit signed-out reply notifies; only the local status endpoint is contacted", async () => {
@@ -97,4 +99,66 @@ test("deduplication and failing storage suppress repeated work and notices", asy
   assert.equal((await run({ state: { lastCheck: t }, manual: false })).requests.length, 0);
   assert.equal((await run({ state: { lastNotice: t }, body: '{"result":0}' })).notices.length, 0);
   assert.equal((await run({ storeFails: true })).requests.length, 0);
+});
+
+const sep = "|GDUT|";
+const auth = ["check", "true", "mock-user", "mock& pass?"].join(sep);
+const signedOut = '{"result":0}';
+const signedIn = '{"result":1}';
+const billingReady = 'dr1003({"code":1,"result":"ok"});';
+const ack = 'dr1004({"result":1});';
+
+test("only opt-in plus a second Wi-Fi-only status check allows login", async () => {
+  const r = await run({ argument: auth, replies: [signedOut, signedOut, billingReady, ack, signedIn] });
+  assert.equal(r.requests.length, 5);
+  assert.equal(r.requests[0].policy, "DIRECT");
+  for (const request of r.requests.slice(1)) {
+    assert.equal(request.policy, "REJECT");
+    assert.equal(request["policy-descriptor"], "direct, interface=en0, allow-other-interface=false");
+    assert.equal(request["auto-redirect"], false);
+    assert.equal(request["auto-cookie"], false);
+  }
+  assert.equal(new URL(r.requests[2].url).searchParams.get("r"), "0");
+  assert.equal(new URL(r.requests[3].url).searchParams.get("user_password"), "mock& pass?");
+  assert.equal(r.notices[0][1], "Campus sign-in restored");
+  assert.doesNotMatch(JSON.stringify(r.state), /mock-user|mock&/);
+});
+
+test("no secrets are sent when the temporary policy fails, status is online, or fields are disabled", async () => {
+  for (const replies of [[signedOut], [signedOut, signedIn], [signedIn]]) {
+    const r = await run({ argument: auth, replies });
+    assert.ok(r.requests.length <= 2);
+    assert.ok(r.requests.every(request => /chkstatus/.test(request.url)));
+  }
+  for (const argument of [
+    ["check", "false", "mock-user", "mock-pass"].join(sep),
+    ["check", "true", "mock-user", "-"].join(sep),
+    ["check", "true", "mock-user", 'bad"quote'].join(sep),
+    ["check", "true", "mock-user", "pass|GDUT|word"].join(sep),
+  ]) assert.equal((await run({ argument, body: signedOut })).requests.length, 1);
+});
+
+test("billing confirmation and rejected passwords stop later automatic attempts", async () => {
+  for (const [replies, target] of [
+    [[signedOut, signedOut, '{"code":1,"result":"fail"}'], "billing"],
+    [[signedOut, signedOut, billingReady, '{"result":0,"ret_code":1}'], "password"],
+  ]) {
+    const r = await run({ argument: auth, replies });
+    assert.equal(r.requests.length, replies.length);
+    assert.equal(r.state.block, target);
+    assert.ok(r.requests.every(req => !req.url.includes("r=1")));
+    assert.equal((await run({ argument: auth, state: r.state, body: signedOut })).requests.length, 1);
+    const reset = ["reset", "true", "mock-user", "mock& pass?"].join(sep);
+    assert.equal((await run({ argument: reset, state: r.state, replies: [signedOut, signedOut, billingReady, ack, signedIn] })).requests.length, 5);
+  }
+});
+
+test("a network switch during billing stops before password submission", async () => {
+  let n = 0;
+  const r = await run({ argument: auth, replies: [signedOut, signedOut, billingReady], change: network => {
+    if (++n === 3) network.v4.primaryInterface = "pdp_ip0";
+  }});
+  assert.equal(r.requests.length, 3);
+  assert.ok(r.requests.every(req => !req.url.includes("user_password")));
+  assert.equal(r.notices.length, 0);
 });

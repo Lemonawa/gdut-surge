@@ -1,24 +1,21 @@
 # gdut-surge
 
-A Surge for iOS module for GDUT's University Town Wi-Fi. It checks the campus portal's sign-in status on Wi-Fi changes and every 10 minutes, and notifies only when the portal explicitly reports that you are signed out.
+A Surge for iOS module for GDUT's University Town Wi-Fi. It checks the campus portal's sign-in status on network changes and every 10 minutes. Network errors stay silent.
 
 ## Install
 
-1. Open **Modules** in Surge and install from URL:
+1. Install from URL in **Modules**:
    `https://raw.githubusercontent.com/Lemonawa/gdut-surge/main/GDUT.remote.sgmodule`
-2. Enable **GDUT Wi-Fi Monitor**, join `gdut`, and run `GDUT-Check` in Surge. Tap a notification to open the portal.
+2. Enable **GDUT Wi-Fi Monitor**, join `gdut`, and run `GDUT-Check`. No profile edits are needed.
 
-No profile edits, internet probe, or credentials are needed. Timeouts and unexpected replies stay silent. A signed-in response confirms portal status, not internet access. iOS background checks are best effort.
+Already installed? Update the module. Remove the old `GDUT-WiFi` policy if nothing else uses it.
 
-If you used an earlier remote version, update it in Surge. You can remove the old `GDUT-WiFi` policy if no other config uses it.
+## Optional auto-login
 
-## Optional local auto-login
+In **Modules > GDUT Wi-Fi Monitor > Edit Parameters**, enter `account` and `password`, then set `auto_login` to `true`. Use Surge iOS 5.21 or later for module parameters. Leave `auto_login` set to `false` for notifications only.
 
-Use [GDUT.sgmodule](GDUT.sgmodule) and [gdut.js](gdut.js) together in an unsynced local profile directory. This legacy option requires the `GDUT-WiFi` policy and is experimental. The portal submits credentials over plain HTTP, and Surge may log the URL. Keep credentials local; never sync or share the edited script. Enable only one module.
+Keep module parameters private. The portal sends credentials over plain HTTP, and Surge may log the request URL. Passwords containing a double quote, backslash, or the text `|GDUT|` are not supported in this form. Use the official portal in that case.
 
-```ini
-# Legacy option only, under [Proxy]
-GDUT-WiFi = direct, interface=en0, allow-other-interface=false
-```
+Auto-login requires a Wi-Fi-only request and never confirms billing. Resolve billing or password errors manually, then run `GDUT-Reset`.
 
 Run `node --test` for mocked tests. Live iOS behavior is not covered.

@@ -1,8 +1,12 @@
-// This remote module only reads the portal's status. It never submits credentials.
+// Notification-only by default; optional login requires explicit local opt-in.
 const PORTAL = "http://10.0.3.2";
 const CALLBACK = "dr1002";
 const STATUS = PORTAL + "/drcom/chkstatus?callback=" + CALLBACK;
 const KEY = "gdut-surge-monitor-v1";
+const AUTH = PORTAL + ":801/eportal/portal/";
+const WI_FI = "direct, interface=en0, allow-other-interface=false";
+const LOGIN_DELAY = 10 * 60_000;
+const SEP = "|GDUT|";
 const MIN_CHECK = 45_000;
 const MIN_NOTICE = 30 * 60_000;
 
@@ -16,32 +20,82 @@ function campusLink() {
   return [ip, wifi.bssid || "", v4.primaryRouter || ""].join("|");
 }
 
-function checkStatus() {
+function settings() {
+  const raw = typeof $argument === "string" ? $argument : "";
+  if (raw === "check" || raw === "reset") return { manual: raw, credentials: null };
+  const fields = raw.split(SEP);
+  if (fields.length !== 4) return { manual: "", credentials: null };
+  const [manual, enable, account, password] = fields;
+  const valid = (x) => x !== "-" && x.length > 0 && x.length <= 256 &&
+    !/["\\\u0000-\u001f\u007f]/.test(x);
+  return {
+    manual: manual === "check" || manual === "reset" ? manual : "",
+    credentials: enable === "true" && valid(account) && valid(password)
+      ? { account, password } : null,
+  };
+}
+
+function reply(url, callback, bound) {
   return new Promise((resolve) => {
     $httpClient.get({
-      url: STATUS, policy: "DIRECT", timeout: 5,
-      "auto-redirect": false, "auto-cookie": false,
+      url,
+      // On engines ignoring the descriptor, reject rather than use another interface.
+      ...(bound ? { policy: "REJECT", "policy-descriptor": WI_FI } : { policy: "DIRECT" }),
+      timeout: 5, "auto-redirect": false, "auto-cookie": false,
       headers: { "Cache-Control": "no-cache, no-store", Pragma: "no-cache" },
     }, (error, response, body) => {
       if (error || Number(response?.status) !== 200 ||
           typeof body !== "string" || body.length > 8192) return resolve(null);
       const raw = body.trim();
-      const jsonp = /^dr1002\(\s*([\s\S]+?)\s*\)\s*;?$/.exec(raw);
+      const jsonp = /^([a-z0-9]+)\(\s*([\s\S]+?)\s*\)\s*;?$/i.exec(raw);
+      if (jsonp && jsonp[1] !== callback) return resolve(null);
       try {
-        const status = JSON.parse(jsonp ? jsonp[1] : raw);
-        if (!status || Array.isArray(status) ||
-            !Object.prototype.hasOwnProperty.call(status, "result")) return resolve(null);
-        if (status.result === 1 || status.result === "1") return resolve(true);
-        if (status.result === 0 || status.result === "0") return resolve(false);
-      } catch (_) {}
-      resolve(null);
+        const value = JSON.parse(jsonp ? jsonp[2] : raw);
+        return resolve(value && typeof value === "object" && !Array.isArray(value) ? value : null);
+      } catch (_) { resolve(null); }
     });
   });
+}
+
+async function checkStatus(bound) {
+  const status = await reply(STATUS, CALLBACK, bound);
+  if (!status || !Object.prototype.hasOwnProperty.call(status, "result")) return null;
+  if (status.result === 1 || status.result === "1") return true;
+  if (status.result === 0 || status.result === "0") return false;
+  return null;
+}
+
+function query(fields) {
+  return Object.entries(fields).map(([name, value]) => name + "=" + encodeURIComponent(value)).join("&");
+}
+
+async function signIn(credentials, ip, sameLink) {
+  const billing = await reply(AUTH + "custom/operator?" + query({
+    callback: "dr1003", account: credentials.account, r: 0, jsVersion: "4.1.3", lang: "en",
+  }), "dr1003", true);
+  if (!sameLink()) return null;
+  if (String(billing?.code) !== "1" || billing.result !== "ok") {
+    return String(billing?.code) === "1" && billing.result === "fail" ? "billing" : "manual";
+  }
+  const ack = await reply(AUTH + "login?" + query({
+    callback: "dr1004", login_method: 1, user_account: credentials.account,
+    user_password: credentials.password, wlan_user_ip: ip, wlan_user_ipv6: "",
+    wlan_ac_ip: "172.16.254.2", wlan_ac_name: "", jsVersion: "4.1.3", terminal_type: 2,
+    lang: "zh-cn", v: 2041,
+  }), "dr1004", true);
+  if (!sameLink()) return null;
+  if (String(ack?.result) === "0" && String(ack.ret_code) === "1") return "password";
+  if (String(ack?.result) !== "1" &&
+      !(String(ack?.result) === "0" && String(ack.ret_code) === "2")) return "manual";
+  const signedIn = await checkStatus(true);
+  return sameLink() ? (signedIn === true ? "restored" : "manual") : null;
 }
 
 async function main() {
   const link = campusLink();
   if (!link) return;
+  const sameLink = () => campusLink() === link;
+  const { manual, credentials } = settings();
   let state;
   try { state = JSON.parse($persistentStore.read(KEY) || "{}"); } catch (_) {}
   if (!state || typeof state !== "object" || Array.isArray(state)) state = {};
@@ -49,13 +103,18 @@ async function main() {
   const save = () => $persistentStore.write(JSON.stringify(state), KEY);
   const elapsed = (then, span) => Number.isFinite(then) && now >= then && now - then < span;
 
-  if ((typeof $argument === "undefined" || $argument !== "check") &&
-      elapsed(state.lastCheck, MIN_CHECK)) return;
+  if (manual === "reset") {
+    delete state.block;
+    delete state.lastAttempt;
+    delete state.lastNotice;
+  }
+  if (!manual && elapsed(state.lastCheck, MIN_CHECK)) return;
   state.lastCheck = now;
   if (!save()) return;
 
-  const status = await checkStatus();
-  if (campusLink() !== link || status === null) return;
+  // Read-only detection uses DIRECT; recheck using the bound path before any credentials.
+  const status = await checkStatus(false);
+  if (!sameLink() || status === null) return;
   if (status) {
     if (state.lastNotice !== undefined) {
       delete state.lastNotice;
@@ -63,10 +122,40 @@ async function main() {
     }
     return;
   }
-  if (elapsed(state.lastNotice, MIN_NOTICE)) return;
-  state.lastNotice = now;
+  const notify = (title, message) => {
+    if (elapsed(state.lastNotice, MIN_NOTICE)) return;
+    state.lastNotice = now;
+    if (save()) $notification.post("GDUT Wi-Fi", title, message, { url: PORTAL });
+  };
+  if (!credentials) {
+    notify("Sign-in required", "Tap to open the campus portal.");
+    return;
+  }
+  if (state.block || elapsed(state.lastAttempt, LOGIN_DELAY)) return;
+  state.lastAttempt = now;
   if (!save()) return;
-  $notification.post("GDUT Wi-Fi", "Sign-in required", "Tap to open the campus portal.", { url: PORTAL });
+  const verifiedStatus = await checkStatus(true);
+  if (!sameLink()) return;
+  if (verifiedStatus !== false) {
+    if (verifiedStatus === null) notify("Sign-in required", "Wi-Fi-only login could not be verified; tap to sign in manually.");
+    return;
+  }
+  const outcome = await signIn(credentials, link.split("|")[0], sameLink);
+  if (outcome === null) return;
+  if (outcome === "billing" || outcome === "password") {
+    state.block = outcome;
+    if (!save()) return;
+  }
+  if (outcome === "restored") {
+    delete state.lastNotice;
+    notify("Campus sign-in restored", "The portal confirmed you are signed in.");
+  } else if (outcome === "billing") {
+    notify("Billing confirmation required", "Confirm on the official portal, then run GDUT-Reset.");
+  } else if (outcome === "password") {
+    notify("Sign-in rejected", "Check your module parameters, then run GDUT-Reset.");
+  } else {
+    notify("Sign-in not confirmed", "Tap to sign in manually.");
+  }
 }
 
 main().catch(() => {}).finally(() => $done());

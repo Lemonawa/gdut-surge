@@ -1,9 +1,12 @@
 #!name=GDUT Wi-Fi Monitor
-#!desc=Check GDUT University Town sign-in status. No profile changes or credentials.
-#!version=0.2.0
+#!desc=Check campus sign-in status. Optional Wi-Fi-only auto-login through Edit Parameters.
+#!version=0.3.0
 #!system=ios
+#!arguments=auto_login:false,account:-,password:-
+#!arguments-desc=Keep auto_login false to get notifications only. To opt in, enter your account and password and set auto_login to true. GDUT sends credentials over plain HTTP; Surge may log the URL.
 
 [Script]
-GDUT-Join = type=event, event-name=network-changed, script-path=https://raw.githubusercontent.com/Lemonawa/gdut-surge/main/gdut-monitor.js, timeout=15
-GDUT-Watch = type=cron, cronexp="*/10 * * * *", wake-system=true, script-path=https://raw.githubusercontent.com/Lemonawa/gdut-surge/main/gdut-monitor.js, timeout=15
-GDUT-Check = type=generic, script-path=https://raw.githubusercontent.com/Lemonawa/gdut-surge/main/gdut-monitor.js, argument=check, timeout=15
+GDUT-Join = type=event, event-name=network-changed, script-path=https://raw.githubusercontent.com/Lemonawa/gdut-surge/main/gdut-monitor.js, timeout=30, argument="event|GDUT|{{{auto_login}}}|GDUT|{{{account}}}|GDUT|{{{password}}}"
+GDUT-Watch = type=cron, cronexp="*/10 * * * *", wake-system=true, script-path=https://raw.githubusercontent.com/Lemonawa/gdut-surge/main/gdut-monitor.js, timeout=30, argument="cron|GDUT|{{{auto_login}}}|GDUT|{{{account}}}|GDUT|{{{password}}}"
+GDUT-Check = type=generic, script-path=https://raw.githubusercontent.com/Lemonawa/gdut-surge/main/gdut-monitor.js, timeout=30, argument="check|GDUT|{{{auto_login}}}|GDUT|{{{account}}}|GDUT|{{{password}}}"
+GDUT-Reset = type=generic, script-path=https://raw.githubusercontent.com/Lemonawa/gdut-surge/main/gdut-monitor.js, timeout=30, argument="reset|GDUT|{{{auto_login}}}|GDUT|{{{account}}}|GDUT|{{{password}}}"
