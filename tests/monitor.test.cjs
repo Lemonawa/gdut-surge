@@ -24,14 +24,17 @@ const wifi = () => ({
 });
 
 async function run(opt = {}) {
-  const requests = [], notices = [], state = opt.state || {};
+  const requests = [], peers = [], notices = [], logs = [], state = opt.state || {};
+  const diagnostics = opt.diagnostics || {};
   const network = opt.network || wifi();
   let done = 0;
   await vm.runInNewContext(script, {
     $network: network, $argument: opt.argument ?? (opt.manual === false ? undefined : "check"),
+    console: { log: value => logs.push(String(value)) },
     $persistentStore: {
-      read: () => JSON.stringify(state),
-      write: raw => {
+      read: key => key.endsWith('diagnostics-v1') ? (diagnostics.raw || null) : JSON.stringify(state),
+      write: (raw, key) => {
+        if (key.endsWith('diagnostics-v1')) { diagnostics.raw = raw; return true; }
         if (opt.storeFails) return false;
         for (const key of Object.keys(state)) delete state[key];
         Object.assign(state, JSON.parse(raw));
@@ -39,6 +42,15 @@ async function run(opt = {}) {
       },
     },
     $httpClient: {get: (req, cb) => {
+      const peer = req.url === "http://jxfw.gdut.edu.cn/" ? 0 :
+        req.url === "https://speed.gdut.edu.cn/" ? 1 :
+        (req.url === portal && peers.length === 2 ? 2 : -1);
+      if (peer !== -1) {
+        peers.push(req);
+        const rs = opt.peerReplies?.[peer] || timeout;
+        cb(rs.error || null, {status: rs.status, headers: rs.headers}, rs.body);
+        return;
+      }
       requests.push(req);
       if (opt.change) opt.change(network, requests.length);
       const rs = opt.replies?.[requests.length - 1] || timeout;
@@ -48,13 +60,13 @@ async function run(opt = {}) {
     $done: () => done++,
   });
   assert.equal(done, 1);
-  return {requests, notices, state};
+  return {requests, peers, notices, state, logs, diagnostics};
 }
 
 test("remote manifest supplies parameters and no custom profile policy", () => {
   assert.doesNotMatch(moduleText, /\[Proxy\]|GDUT-WiFi/);
   assert.match(moduleText, /#!arguments=auto_login:false,account:-,password:-/);
-  assert.equal((moduleText.match(/script-path=https:\/\/[^,\s]+\/gdut-monitor\.js/g) || []).length, 4);
+  assert.equal((moduleText.match(/script-path=https:\/\/[^,\s]+\/gdut-monitor\.js/g) || []).length, 6);
 });
 
 test("regression: a usable campus mirror vetoes a portal false sign-out, even with credentials", async () => {
@@ -182,4 +194,48 @@ test("timeout opt-in is independent of auto-login and billing consent", async ()
   assert.equal(r.requests.length,3);
   assert.equal(r.state.block,"billing");
   assert.ok(r.requests.every(req => !req.url.includes("r=1")));
+});
+
+test("diagnostics reports each stage without printing account, password, address, or raw error", async () => {
+  const secretError = {error: "timeout while requesting http://192.0.2.3/?secret=abcdef"};
+  const r = await run({argument: optin+"|GDUT|true", replies: [secretError, timeout, ready, ack, good]});
+  assert.match(r.diagnostics.raw, /mirror-https:timeout.*mirror-http:timeout.*billing-http:200.*sign-in-http:200.*verify-mirror:200.*sign-in:restored/);
+  for (const data of [r.diagnostics.raw, r.logs.join("\n")]) {
+    assert.doesNotMatch(data, /mock-user|mock&|192\.0\.2\.3|abcdef|eportal|https?:\/\//);
+  }
+  const out = await run({argument:"diagnostics",diagnostics:r.diagnostics});
+  assert.equal(out.requests.length,0);
+  assert.match(out.logs.join("\n"), /UTC.*\n.*sign-in:restored/);
+  const cleared = await run({argument:"clear-diagnostics",diagnostics:r.diagnostics});
+  assert.equal(cleared.requests.length,0);
+  assert.equal(cleared.diagnostics.raw,null);
+});
+
+test("diagnostics caps storage and export size and prunes old or untrusted records", async () => {
+  const now=Date.now();
+  const sample = {time:now-1000, mode:"cron", ms:2, stages:"verdict:reachable"};
+  const diagnostics = {raw: JSON.stringify([
+    {...sample,time:now-73*3600000}, {...sample,stages:"http://private"},
+    ...Array(560).fill(sample),
+  ])};
+  const r = await run({diagnostics,replies:[good]});
+  assert.equal(JSON.parse(r.diagnostics.raw).length,512);
+  assert.doesNotMatch(r.diagnostics.raw,/private/);
+  const exported = await run({diagnostics,argument:"diagnostics"});
+  assert.equal(exported.requests.length,0);
+  assert.equal(exported.logs.length,49);
+});
+
+test("campus diagnostic peers classify redirects without credentials or raw locations", async () => {
+  const r = await run({replies: [timeout, timeout], peerReplies: [
+    redirect("https://authserver.gdut.edu.cn/path?ticket=drop-this"),
+    {status:503},
+    redirect("http://10.0.3.2/a79.htm?device=drop-this"),
+  ]});
+  assert.equal(r.peers.length,3);
+  assert.equal(r.requests.length,2);
+  assert.equal(r.notices.length,0);
+  assert.match(r.diagnostics.raw,/academic:302.*academic-redirect:other-gdut-service.*speed:503.*portal-reference:302.*portal-reference-redirect:campus-portal/);
+  assert.doesNotMatch(r.diagnostics.raw,/drop-this|authserver\.gdut/);
+  assert.ok(r.peers.every(req => !req["auto-redirect"] && !req["auto-cookie"]));
 });

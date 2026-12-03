@@ -20,4 +20,8 @@ Set `retry_on_timeout` to `true` if you also want auto-login when both the HTTPS
 
 Auto-login requires a Wi-Fi-only request and never confirms billing. A successful retry is reported only after the mirror responds. Resolve billing or password errors manually, then run `GDUT-Reset`.
 
+## Diagnostics
+
+The monitor records checks in Surge's script log and keeps up to 512 recent entries for 72 hours on the device. Run `GDUT-Diagnostics` to print the latest 48 entries in UTC, or `GDUT-Clear-Log` to clear the local history. Neither command makes a network request. On a failed or ambiguous mirror check, and on manual `GDUT-Check`, it also checks the teaching service, campus speed-test landing page (no speed test), and portal as read-only references. The reference probes do not trigger login. The module logs only stage labels, HTTP status codes, and redirect categories, never credentials, addresses, request URLs, or response bodies. These logs are not uploaded automatically.
+
 Run `node --test` for mocked tests. Live iOS behavior, including whether the mirror HTTP request is redirected when signed out, is not covered.
