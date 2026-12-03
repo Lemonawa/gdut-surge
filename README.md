@@ -1,6 +1,6 @@
 # gdut-surge
 
-A Surge for iOS module for GDUT's University Town Wi-Fi. It checks the campus portal's sign-in status on network changes and every 10 minutes. Network errors stay silent.
+A Surge for iOS module for GDUT's University Town Wi-Fi. It checks the GDUT mirror on network changes and every 10 minutes. A reachable HTTPS mirror suppresses login alerts. Only an explicit HTTP redirect to the GDUT portal, followed by a reachable login page, can trigger an alert. Timeouts and ambiguous replies stay silent. No external connectivity-check host is used.
 
 ## Install
 
@@ -16,6 +16,6 @@ In **Modules > GDUT Wi-Fi Monitor > Edit Parameters**, enter `account` and `pass
 
 Keep module parameters private. The portal sends credentials over plain HTTP, and Surge may log the request URL. Passwords containing a double quote, backslash, or the text `|GDUT|` are not supported in this form. Use the official portal in that case.
 
-Auto-login requires a Wi-Fi-only request and never confirms billing. Resolve billing or password errors manually, then run `GDUT-Reset`.
+Auto-login requires a Wi-Fi-only request and never confirms billing. A successful retry is reported only after the mirror responds. Resolve billing or password errors manually, then run `GDUT-Reset`.
 
-Run `node --test` for mocked tests. Live iOS behavior is not covered.
+Run `node --test` for mocked tests. Live iOS behavior, including whether the mirror HTTP request is redirected when signed out, is not covered.
