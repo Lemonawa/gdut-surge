@@ -1,0 +1,13 @@
+#!name=GDUT 无线认证助手
+#!desc=大学城 gdut：检测认证失效，按需通知或补登（默认只检测）
+#!version=0.1.0
+#!requirement=SYSTEM == 'iOS'
+
+[Proxy]
+GDUT-WiFi = direct, interface=en0, allow-other-interface=false
+
+[Script]
+GDUT-Join = type=event, event-name=network-changed, script-path=gdut.js, timeout=30
+GDUT-Watch = type=cron, cronexp="*/10 * * * *", wake-system=true, script-path=gdut.js, timeout=30
+GDUT-Check = type=generic, script-path=gdut.js, argument=check, timeout=30
+GDUT-Reset = type=generic, script-path=gdut.js, argument=reset, timeout=30
