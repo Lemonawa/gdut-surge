@@ -21,3 +21,8 @@
 `node --test`，模拟 Surge 的网络、存储和通知接口，不访问真实网络。
 
 参考：[gdut-net](https://github.com/Lemonawa/gdut-net) · [广工 iPhone 登录指引](https://nic.gdut.edu.cn/info/1029/2401.htm) · [Surge 模块](https://manual.nssurge.com/profile/module.html) · [Surge 脚本](https://manual.nssurge.com/scripting/overview.html)。
+
+
+## 回退
+
+遇到误报时，先保留默认的只检测模式，并用 Safari 打开 [学校认证入口](http://10.0.3.2) 对照。要停用，直接关闭 Surge 里的「GDUT 无线认证助手」模块。若曾开启自动补登，也请从本机脚本副本删去账号密码。
