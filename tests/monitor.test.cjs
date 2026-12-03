@@ -148,3 +148,38 @@ test("deduplication and failing storage suppress repeated notices", async () => 
   assert.equal((await run({state:{lastNotice:t}, replies:detached})).notices.length,0);
   assert.equal((await run({storeFails:true})).requests.length,0);
 });
+
+test("explicit dual-timeout opt-in signs in on Wi-Fi, with billing read first", async () => {
+  const r = await run({argument: optin + "|GDUT|true", replies: [
+    {error: "The request timed out."}, {error: "timeout"}, ready, ack, good,
+  ]});
+  assert.equal(r.requests.length, 5);
+  assert.deepEqual(r.requests.slice(0,2).map(req => req.url), [mirror, mirrorHttp]);
+  assert.equal(new URL(r.requests[2].url).searchParams.get("r"), "0");
+  assert.equal(new URL(r.requests[3].url).searchParams.get("user_password"), "mock& pass?");
+  assert.equal(r.notices[0][1], "Campus sign-in restored");
+  assert.ok(r.requests.every(req => req["policy-descriptor"] === "direct, interface=en0, allow-other-interface=false"));
+});
+
+test("single timeouts, weak Wi-Fi with portal unreachable, and non-timeout failures do not send a password", async () => {
+  for (const replies of [
+    [timeout, {error:"Connection rejected"}, ready, ack],
+    [{error:"DNS failure"}, timeout, ready, ack],
+    [timeout, {status:503}, ready, ack],
+    [timeout, timeout, timeout, ack],
+    [good, timeout, ready, ack],
+  ]) {
+    const r = await run({argument: optin + "|GDUT|true", replies});
+    assert.ok(r.requests.every(req => !req.url.includes("user_password")));
+  }
+});
+
+test("timeout opt-in is independent of auto-login and billing consent", async () => {
+  const noAuth = "check|GDUT|false|GDUT|mock-user|GDUT|mock-pass|GDUT|true";
+  assert.equal((await run({argument:noAuth, replies:[timeout,timeout,ready,ack]})).requests.length,2);
+  const pending = '{"code":1,"result":"fail"}';
+  const r = await run({argument:optin+"|GDUT|true", replies:[timeout,timeout,{status:200,body:pending},ack]});
+  assert.equal(r.requests.length,3);
+  assert.equal(r.state.block,"billing");
+  assert.ok(r.requests.every(req => !req.url.includes("r=1")));
+});

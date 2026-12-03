@@ -22,14 +22,15 @@ function campusLink() {
 
 function settings() {
   const raw = typeof $argument === "string" ? $argument : "";
-  if (raw === "check" || raw === "reset") return { manual: raw, credentials: null };
+  if (raw === "check" || raw === "reset") return { manual: raw, credentials: null, retryOnTimeout: false };
   const fields = raw.split(SEP);
-  if (fields.length !== 4) return { manual: "", credentials: null };
-  const [manual, enable, account, password] = fields;
+  if (fields.length !== 4 && fields.length !== 5) return { manual: "", credentials: null, retryOnTimeout: false };
+  const [manual, enable, account, password, timeoutMode] = fields;
   const valid = (x) => x !== "-" && x.length > 0 && x.length <= 256 &&
     !/["\\\u0000-\u001f\u007f]/.test(x);
   return {
     manual: manual === "check" || manual === "reset" ? manual : "",
+    retryOnTimeout: timeoutMode === "true",
     credentials: enable === "true" && valid(account) && valid(password)
       ? { account, password } : null,
   };
@@ -42,7 +43,12 @@ function request(url) {
       timeout: 5, "auto-redirect": false, "auto-cookie": false,
       headers: { "Cache-Control": "no-cache, no-store", Pragma: "no-cache" },
     }, (error, response, body) => {
-      if (error || !response) return resolve(null);
+      if (error) {
+        const errorText = typeof error === "string" ? error : String(error.message || "");
+        return resolve(/(?:\btimeout\b|\btimed\s+out\b|超时|NSURLErrorDomain[^\n]*-1001\b)/i.test(errorText)
+          ? { timedOut: true } : null);
+      }
+      if (!response) return resolve(null);
       resolve({ status: Number(response.status), headers: response.headers || {},
         body: typeof body === "string" ? body : "" });
     });
@@ -79,7 +85,9 @@ async function campusState(sameLink) {
   if (mirrorReachable(https)) return "reachable";
 
   const http = await request(MIRROR_HTTP);
-  if (!sameLink() || !captiveRedirect(http)) return "unknown";
+  if (!sameLink()) return "unknown";
+  if (https?.timedOut && http?.timedOut) return "double-timeout";
+  if (!captiveRedirect(http)) return "unknown";
 
   // Only contact our fixed portal, never follow a redirect supplied by the network.
   const page = await request(PORTAL);
@@ -122,7 +130,7 @@ async function main() {
   const link = campusLink();
   if (!link) return;
   const sameLink = () => campusLink() === link;
-  const { manual, credentials } = settings();
+  const { manual, credentials, retryOnTimeout } = settings();
   let state;
   try { state = JSON.parse($persistentStore.read(KEY) || "{}"); } catch (_) {}
   if (!state || typeof state !== "object" || Array.isArray(state)) state = {};
@@ -140,7 +148,8 @@ async function main() {
   if (!save()) return;
 
   const status = await campusState(sameLink);
-  if (!sameLink() || status === "unknown") return;
+  if (!sameLink() || status === "unknown" ||
+      (status === "double-timeout" && (!retryOnTimeout || !credentials))) return;
   if (status === "reachable") {
     if (state.lastNotice !== undefined) {
       delete state.lastNotice;
