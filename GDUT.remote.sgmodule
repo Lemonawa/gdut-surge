@@ -1,6 +1,6 @@
 #!name=GDUT Wi-Fi Monitor
 #!desc=Watch the campus-only mirror and verified captive redirects. Optional Wi-Fi-only auto-login through Edit Parameters.
-#!version=0.4.2
+#!version=0.4.3
 #!system=ios
 #!arguments=auto_login:false,account:-,password:-,retry_on_timeout:false
 #!arguments-desc=Keep auto_login false to get notifications only. To opt in, enter your account and password and set auto_login to true. The retry_on_timeout opt-in also allows login after both mirror checks time out. GDUT uses plain HTTP; Surge may log the URL.
@@ -12,3 +12,7 @@ GDUT-Check = type=generic, script-path=https://raw.githubusercontent.com/Lemonaw
 GDUT-Reset = type=generic, script-path=https://raw.githubusercontent.com/Lemonawa/gdut-surge/main/gdut-monitor.js, timeout=50, argument="reset|GDUT|{{{auto_login}}}|GDUT|{{{account}}}|GDUT|{{{password}}}|GDUT|{{{retry_on_timeout}}}"
 GDUT-Diagnostics = type=generic, script-path=https://raw.githubusercontent.com/Lemonawa/gdut-surge/main/gdut-monitor.js, timeout=5, argument=diagnostics
 GDUT-Clear-Log = type=generic, script-path=https://raw.githubusercontent.com/Lemonawa/gdut-surge/main/gdut-monitor.js, timeout=5, argument=clear-diagnostics
+GDUT-Panel = type=generic, script-path=https://raw.githubusercontent.com/Lemonawa/gdut-surge/main/gdut-monitor.js, timeout=30, argument=panel-check
+
+[Panel]
+GDUT Diagnostics = title="GDUT Diagnostics", content="Tap refresh for a read-only campus check.", style=info, script-name=GDUT-Panel

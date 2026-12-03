@@ -22,6 +22,8 @@ Auto-login requires a Wi-Fi-only request and never confirms billing. A successfu
 
 ## Diagnostics
 
+On Surge iOS, open the policy selection view and tap refresh on **GDUT Diagnostics**. It shows the last two observations and runs a read-only check, even if auto-login is enabled. If a Surge subscription does not include Information Panels, use the script logs instead.
+
 The monitor records checks in Surge's script log and keeps up to 512 recent entries for 72 hours on the device. Run `GDUT-Diagnostics` to print the latest 48 entries in UTC, or `GDUT-Clear-Log` to clear the local history. Neither command makes a network request. On a failed or ambiguous mirror check, and on manual `GDUT-Check`, it also checks the teaching service, campus speed-test landing page (no speed test), and portal as read-only references. The reference probes do not trigger login. The module logs only stage labels, HTTP status codes, and redirect categories, never credentials, addresses, request URLs, or response bodies. These logs are not uploaded automatically.
 
 Run `node --test` for mocked tests. Live iOS behavior, including whether the mirror HTTP request is redirected when signed out, is not covered.

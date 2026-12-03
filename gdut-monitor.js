@@ -18,7 +18,7 @@ const MIN_NOTICE = 30 * 60_000;
 const LOG_KEY = "gdut-surge-diagnostics-v1";
 const LOG_LIMIT = 512;
 const LOG_AGE = 72 * 3600_000;
-const VERSION = "0.4.2";
+const VERSION = "0.4.3";
 const started = Date.now();
 const trace = [];
 let mode = "auto";
@@ -56,6 +56,22 @@ function showLog() {
   }
 }
 
+function panelResult() {
+  const rows = readLog(Date.now()).slice(-2).reverse();
+  if (!rows.length) return { title: "GDUT Diagnostics", content: "No recent log. Tap refresh while on gdut Wi-Fi.", style: "info" };
+  const content = rows.map(row => {
+    const stage = Object.fromEntries(row.stages.split(" | ").map(x => x.split(":", 2)));
+    const at = new Date(row.time + 8 * 3600_000).toISOString().slice(5, 19).replace("T", " ");
+    const format = (key) => [stage[key], stage[key + "-redirect"]].filter(Boolean).join(" → ") || "not checked";
+    const summary = stage.verdict || stage.link || stage.check || stage.script || "unknown";
+    return at + " (UTC+8) • " + summary + "\n" +
+      "Mirror HTTPS " + format("mirror-https") + " | HTTP " + format("mirror-http") + "\n" +
+      "Academic " + format("academic") + " | Speed " + format("speed") + "\n" +
+      "Portal " + format("portal-reference");
+  }).join("\n\n");
+  return { title: "GDUT Diagnostics", content, style: "info" };
+}
+
 function saveLog() {
   if (!trace.length) return;
   const now = Date.now();
@@ -79,9 +95,9 @@ function campusLink() {
 
 function settings() {
   const raw = typeof $argument === "string" ? $argument : "";
-  if (raw === "check" || raw === "reset") {
-    mode = raw;
-    return { manual: raw, credentials: null, retryOnTimeout: false };
+  if (raw === "check" || raw === "reset" || raw === "panel-check") {
+    mode = raw === "panel-check" ? "check" : raw;
+    return { manual: mode, credentials: null, retryOnTimeout: false };
   }
   const fields = raw.split(SEP);
   if (fields.length !== 4 && fields.length !== 5) return { manual: "", credentials: null, retryOnTimeout: false };
@@ -262,6 +278,7 @@ async function main() {
     }
     return;
   }
+  if (typeof $argument === "string" && $argument === "panel-check") return;
   const notify = (title, message) => {
     if (elapsed(state.lastNotice, MIN_NOTICE)) return;
     state.lastNotice = now;
@@ -306,6 +323,7 @@ if (command === "diagnostics" || command === "clear-diagnostics") {
 } else {
   main().catch(() => note("script", "unexpected-error")).finally(() => {
     try { saveLog(); } catch (_) {}
-    $done();
+    if (command === "panel-check") $done(panelResult());
+    else $done();
   });
 }

@@ -27,7 +27,7 @@ async function run(opt = {}) {
   const requests = [], peers = [], notices = [], logs = [], state = opt.state || {};
   const diagnostics = opt.diagnostics || {};
   const network = opt.network || wifi();
-  let done = 0;
+  let done = 0, result;
   await vm.runInNewContext(script, {
     $network: network, $argument: opt.argument ?? (opt.manual === false ? undefined : "check"),
     console: { log: value => logs.push(String(value)) },
@@ -57,16 +57,16 @@ async function run(opt = {}) {
       cb(rs.error || null, {status: rs.status, headers: rs.headers}, rs.body);
     }},
     $notification: {post: (...args) => notices.push(args)},
-    $done: () => done++,
+    $done: value => { done++; result = value; },
   });
   assert.equal(done, 1);
-  return {requests, peers, notices, state, logs, diagnostics};
+  return {requests, peers, notices, state, logs, diagnostics, result};
 }
 
 test("remote manifest supplies parameters and no custom profile policy", () => {
   assert.doesNotMatch(moduleText, /\[Proxy\]|GDUT-WiFi/);
   assert.match(moduleText, /#!arguments=auto_login:false,account:-,password:-/);
-  assert.equal((moduleText.match(/script-path=https:\/\/[^,\s]+\/gdut-monitor\.js/g) || []).length, 6);
+  assert.equal((moduleText.match(/script-path=https:\/\/[^,\s]+\/gdut-monitor\.js/g) || []).length, 7);
 });
 
 test("regression: a usable campus mirror vetoes a portal false sign-out, even with credentials", async () => {
@@ -238,4 +238,26 @@ test("campus diagnostic peers classify redirects without credentials or raw loca
   assert.match(r.diagnostics.raw,/academic:302.*academic-redirect:other-gdut-service.*speed:503.*portal-reference:302.*portal-reference-redirect:campus-portal/);
   assert.doesNotMatch(r.diagnostics.raw,/drop-this|authserver\.gdut/);
   assert.ok(r.peers.every(req => !req["auto-redirect"] && !req["auto-cookie"]));
+});
+
+test("info panel renders probe history with no credential handling or notifications", async () => {
+  const r = await run({argument:"panel-check", replies:detached, peerReplies:[
+    redirect("https://authserver.gdut.edu.cn/path?ticket=not-for-display"), {status:503}, form,
+  ]});
+  assert.match(moduleText, /\[Panel\][\s\S]+script-name=GDUT-Panel/);
+  assert.equal(r.result.title,"GDUT Diagnostics");
+  assert.match(r.result.content,/Mirror HTTPS timeout.*HTTP 302.*campus-portal/);
+  assert.match(r.result.content,/Academic 302.*other-gdut-service.*Speed 503/);
+  assert.match(r.result.content,/Portal 200/);
+  assert.doesNotMatch(r.result.content,/not-for-display|https?:\/\//);
+  assert.equal(r.notices.length,0);
+  assert.ok(r.requests.every(req => !req.url.includes("user_password")));
+});
+
+test("info panel reports off-campus gracefully with no network requests", async () => {
+  const network = wifi(); network.wifi.ssid = "home";
+  const r = await run({argument:"panel-check", network});
+  assert.match(r.result.content,/not-campus-wifi/);
+  assert.equal(r.requests.length,0);
+  assert.equal(r.peers.length,0);
 });
